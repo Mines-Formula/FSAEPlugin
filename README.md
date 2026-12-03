@@ -8,7 +8,7 @@ Codex discovers the Formula MCP tools during startup. It can search with `wiki_g
 
 ## Install in local Codex
 
-You need OpenSSH (`ssh`) on your local PATH, access to the campus network or VPN when required, and existing noninteractive key access to `fsae-mcp@fsaelinux.mines.edu`. A maintainer needs to authorize your public key and give you the SSH host key or its trusted fingerprint so your OpenSSH client can verify it. You can use your current approved identity or local SSH agent. The bridge must be deployed by a maintainer before connecting to the team wiki.
+You need OpenSSH (`ssh`) on your local PATH, access to the campus network or VPN when required, and [noninteractive SSH access](#get-noninteractive-ssh-access) to the Formula bridge. A maintainer must deploy the bridge and authorize your public key before you can connect to the team wiki.
 
 With a local Codex CLI that supports plugin marketplaces, run these as the installation:
 
@@ -20,6 +20,43 @@ codex plugin add fsae-plugin@mines-formula
 Then start a new Codex session. The plugin starts SSH on demand. You do not need to run a tunnel or setup command, obtain Docker access or an MCP bearer, or sign into a separate plugin account. Your normal Codex sign-in still applies.
 
 Windows with native OpenSSH and Codex CLI is tested against an isolated fixture. Linux OpenSSH is covered by the fixture CI job. Local macOS and Linux Codex installs are expected to work with compatible OpenSSH and Codex releases. Codex desktop and other stdio-capable hosts are compatible in principle and still need client-specific validation. Hosted clients without access to your local SSH environment are outside scope.
+
+## Get noninteractive SSH access
+
+Complete this one-time provisioning before installing the plugin. The bridge uses the shared account name `fsae-mcp` and authenticates teammates with their individual SSH keys.
+
+1. **Choose an SSH key.** Reuse a key approved for team use if you already have one. To create a dedicated key, make sure `$HOME/.ssh` exists and run this in PowerShell, Bash, or Zsh. Choose a passphrase and keep the private key on your machine. If the file already exists, keep it and use a different filename for a new key.
+
+   ```sh
+   ssh-keygen -t ed25519 -f "$HOME/.ssh/id_ed25519_fsae"
+   ```
+
+2. **Request bridge access.** Send a Mines Formula maintainer your **public key** file (for example, `id_ed25519_fsae.pub`) and ask them to authorize it for `fsae-mcp@fsaelinux.mines.edu`. A key that works for your personal Mines login still needs to be authorized for the bridge account. Ask the maintainer for a verified `known_hosts` entry for `fsaelinux.mines.edu` and add that line to `$HOME/.ssh/known_hosts`. If SSH reports a changed host key, confirm the change with the maintainer before updating the entry.
+
+3. **Make your key available to OpenSSH.** If you use a passphrase, load your private key into your local SSH agent before opening Codex. Substitute the path to your existing key if you reused one. The passphrase prompt here unlocks your local key, and Codex can use it while the agent has it loaded.
+
+   ```sh
+   ssh-add "$HOME/.ssh/id_ed25519_fsae"
+   ssh-add -l
+   ```
+
+   On Windows, use the OpenSSH Authentication Agent service. If it is disabled, follow Microsoft's setup instructions or ask your device administrator to enable it. On macOS or Linux, use your login session's SSH agent. If your shell has no agent, run `eval "$(ssh-agent -s)"` in Bash or Zsh before `ssh-add`, then launch Codex from that shell so it inherits the agent socket. [OpenSSH for Windows key management](https://learn.microsoft.com/en-us/windows-server/administration/openssh/openssh_keymanagement) · [OpenSSH `ssh-add` manual](https://man.openbsd.org/ssh-add.1)
+
+   If you use a dedicated key or have several identities in your agent, you can select the bridge key by appending this to `$HOME/.ssh/config`. For an existing key, adjust `IdentityFile` to match it.
+
+   ```sshconfig
+   Match host fsaelinux.mines.edu user fsae-mcp
+       IdentityFile ~/.ssh/id_ed25519_fsae
+       IdentitiesOnly yes
+   ```
+
+4. **Verify from the same environment where you’ll run Codex.** Join the campus network or VPN if required. Once the maintainer confirms provisioning, run this from the same shell you’ll use to start Codex:
+
+   ```sh
+   ssh -n -T -a -x -S none -o BatchMode=yes -o StrictHostKeyChecking=yes -o ClearAllForwardings=yes -o PermitLocalCommand=no -o RemoteCommand=none -o ConnectTimeout=8 fsae-mcp@fsaelinux.mines.edu fsae-mcp-stdio
+   ```
+
+   A successful SSH check returns to the prompt with exit code `0` and no MCP output. Check `$LASTEXITCODE` in PowerShell or `$?` in Bash or Zsh immediately afterward. The command tests key access and bridge startup without opening an interactive shell or sending a wiki request. If it fails, see [Troubleshooting](#troubleshooting).
 
 ## Use another local MCP client
 
