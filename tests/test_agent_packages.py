@@ -262,7 +262,7 @@ def test_install_and_call_from_native_package(agent, isolated_ssh, tmp_path):
                 str(policy),
             )
     assert ANSWER in output, output + stderr
-    calls = ssh.exec("cat", "/tmp/fixture-calls.jsonl")
+    calls = ssh.audit()
     assert any(
         json.loads(line) == {"name": "wiki_grep", **ARGUMENTS} for line in calls.splitlines()
     )

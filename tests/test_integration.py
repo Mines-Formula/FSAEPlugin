@@ -5,7 +5,9 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import time
+from contextlib import contextmanager
 from pathlib import Path
 from secrets import token_urlsafe
 from statistics import median
@@ -16,13 +18,14 @@ import pytest
 from mcp import ClientSession
 from mcp.client.stdio import StdioServerParameters, stdio_client
 from mcp.shared.exceptions import MCPError
+from native_ssh_fixture import native_ssh
 
 ROOT = Path(__file__).resolve().parents[1]
 PLUGIN = Path("plugins/fsae-plugin/.mcp.json")
-DESTINATION = "fsae-mcp@fsaelinux.mines.edu"
 IMAGE = "fsae-plugin-ssh-fixture"
 pytestmark = pytest.mark.skipif(
-    os.environ.get("FSAE_TEST_SSH") != "1", reason="set FSAE_TEST_SSH=1 for the Docker SSH fixture"
+    os.environ.get("FSAE_TEST_SSH") != "1",
+    reason="set FSAE_TEST_SSH=1 for the isolated SSH fixture",
 )
 
 
@@ -40,15 +43,8 @@ def wait_until(probe):
     pytest.fail("SSH fixture did not reach the expected state")
 
 
-@pytest.fixture
-def isolated_ssh(tmp_path):
-    inputs = tmp_path / "inputs"
-    inputs.mkdir()
-    key = tmp_path / "teammate"
-    run("ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(key))
-    shutil.copyfile(key.with_suffix(".pub"), inputs / "teammate.pub")
-    token = token_urlsafe(40)
-    (inputs / "token").write_text(token, encoding="ascii")
+@contextmanager
+def docker_ssh(inputs, key, token):
     container = run(
         "docker",
         "run",
@@ -87,35 +83,32 @@ def isolated_ssh(tmp_path):
                 check=True,
             )
             pytest.fail((logs.stdout + logs.stderr).replace(token, "[redacted]"))
-        port = run("docker", "port", container, "22/tcp").rsplit(":", 1)[1]
-        known_hosts = tmp_path / "known_hosts"
-        known_hosts.write_text(f"formula-fixture {host_key}\n", encoding="ascii")
-        empty = tmp_path / "empty"
-        empty.touch()
 
-        def config(name, identity=key, hosts=known_hosts):
-            path = tmp_path / name
-            path.write_text(
-                "Host fsaelinux.mines.edu\n"
-                "    HostName 127.0.0.1\n"
-                f"    Port {port}\n"
-                "    HostKeyAlias formula-fixture\n"
-                f'    IdentityFile "{identity.as_posix()}"\n'
-                "    IdentitiesOnly yes\n"
-                f'    UserKnownHostsFile "{hosts.as_posix()}"\n'
-                f'    GlobalKnownHostsFile "{empty.as_posix()}"\n',
-                encoding="ascii",
+        def bridge_running():
+            result = subprocess.run(
+                [
+                    "docker",
+                    "exec",
+                    container,
+                    "pgrep",
+                    "-f",
+                    "^/usr/bin/python3 -I /opt/fsae-mcp/bridge.py$",
+                ],
+                capture_output=True,
+                timeout=5,
+                check=False,
             )
-            return path
+            assert result.returncode in (0, 1)
+            return result.returncode == 0
 
-        command = json.loads((ROOT / PLUGIN).read_text())["mcpServers"]["formula"]
-
-        def argv(config_file=None):
-            return [command["command"], "-F", str(config_file or approved), *command["args"]]
-
-        approved = config("ssh_config")
         yield SimpleNamespace(
-            container=container, exec=exec_in, config=config, argv=argv, token=token, empty=empty
+            user="fsae-mcp",
+            port=run("docker", "port", container, "22/tcp").rsplit(":", 1)[1],
+            identity=key,
+            agent=None,
+            host_key=host_key,
+            audit=lambda: exec_in("cat", "/tmp/fixture-calls.jsonl"),
+            bridge_running=bridge_running,
         )
         logs = subprocess.run(
             ["docker", "logs", container], capture_output=True, text=True, timeout=30, check=True
@@ -124,6 +117,71 @@ def isolated_ssh(tmp_path):
     finally:
         subprocess.run(
             ["docker", "rm", "-f", container], capture_output=True, timeout=30, check=False
+        )
+
+
+@pytest.fixture
+def isolated_ssh(tmp_path):
+    # Keep the macOS agent socket path within the Unix domain socket length limit.
+    if sys.platform == "darwin":
+        with TemporaryDirectory(prefix="fsae-", dir="/tmp") as location:
+            yield from ssh_session(Path(location))
+    else:
+        yield from ssh_session(tmp_path)
+
+
+def ssh_session(directory):
+    inputs = directory / "inputs"
+    inputs.mkdir()
+    key = directory / "teammate"
+    run("ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(key))
+    shutil.copyfile(key.with_suffix(".pub"), inputs / "teammate.pub")
+    token = token_urlsafe(40)
+    token_file = inputs / "token"
+    token_file.write_text(token, encoding="ascii")
+    if sys.platform == "darwin":
+        endpoint = native_ssh(ROOT, directory, key, token_file, run, wait_until)
+    else:
+        endpoint = docker_ssh(inputs, key, token)
+    with endpoint as server:
+        known_hosts = directory / "known_hosts"
+        host_key = server.host_key
+        known_hosts.write_text(f"formula-fixture {host_key}\n", encoding="ascii")
+        empty = directory / "empty"
+        empty.touch()
+
+        def config(name, identity=server.identity, hosts=known_hosts):
+            path = directory / name
+            agent = f'    IdentityAgent "{server.agent}"\n' if server.agent else ""
+            path.write_text(
+                "Host fsaelinux.mines.edu\n"
+                "    HostName 127.0.0.1\n"
+                f"    Port {server.port}\n"
+                "    HostKeyAlias formula-fixture\n"
+                f'    IdentityFile "{identity.as_posix()}"\n'
+                "    IdentitiesOnly yes\n"
+                f'    UserKnownHostsFile "{hosts.as_posix()}"\n'
+                f'    GlobalKnownHostsFile "{empty.as_posix()}"\n'
+                f"{agent}",
+                encoding="ascii",
+            )
+            return path
+
+        command = json.loads((ROOT / PLUGIN).read_text())["mcpServers"]["formula"]
+        args = command["args"]
+        args[-2] = args[-2].replace("fsae-mcp@", f"{server.user}@", 1)
+
+        def argv(config_file=None):
+            return [command["command"], "-F", str(config_file or approved), *args]
+
+        approved = config("ssh_config")
+        yield SimpleNamespace(
+            config=config,
+            argv=argv,
+            token=token,
+            empty=empty,
+            audit=server.audit,
+            bridge_running=server.bridge_running,
         )
 
 
@@ -139,7 +197,7 @@ def test_real_ssh_restrictions_and_trust(isolated_ssh, tmp_path):
         (unknown, "host key verification failed"),
         (approved[:-1], "only accepts the formula mcp bridge command"),
         ([*approved[:-1], "id"], "only accepts the formula mcp bridge command"),
-        ([*approved[:-2], "-W", "127.0.0.1:8765", DESTINATION], "administratively prohibited"),
+        ([*approved[:-2], "-W", "127.0.0.1:8765", approved[-2]], "administratively prohibited"),
     ]
     for argv, detail in tests:
         result = subprocess.run(argv, input="", capture_output=True, text=True, timeout=15)
@@ -216,7 +274,7 @@ def test_sdk_round_trip_and_disconnect(isolated_ssh, tmp_path):
 
     asyncio.run(asyncio.wait_for(check(), timeout=40))
     assert fixture.token not in stderr.read_text()
-    audit = fixture.exec("cat", "/tmp/fixture-calls.jsonl")
+    audit = fixture.audit()
     assert audit.count("disconnect-fixture") == 1
     failure = raw_exchange(fixture, {"jsonrpc": "2.0", "id": 0, "method": "initialize"})
     assert failure.returncode == 1
@@ -243,35 +301,32 @@ def test_ssh_and_bridge_exit_on_client_eof(isolated_ssh):
             process.stdin.write(json.dumps(request).encode() + b"\n")
             process.stdin.flush()
             # Use the live server process as evidence that EOF is sent after SSH starts.
-            wait_until(lambda: _bridge_pid(fixture))
+            wait_until(fixture.bridge_running)
             stdout, stderr = process.communicate(timeout=10)
             assert process.returncode == 0
             assert json.loads(stdout)["result"]["serverInfo"]["name"] == "Formula fixture"
             assert fixture.token.encode() not in stdout + stderr
-            wait_until(lambda: not _bridge_pid(fixture))
+            wait_until(lambda: not fixture.bridge_running())
         finally:
             if process.poll() is None:
                 process.kill()
 
 
-def _bridge_pid(fixture):
-    try:
-        return fixture.exec("pgrep", "-f", "^/usr/bin/python3 -I /opt/fsae-mcp/bridge.py$")
-    except subprocess.CalledProcessError as error:
-        assert error.returncode == 1
-        return ""
-
-
-@pytest.mark.skipif(os.environ.get("FSAE_TEST_CODEX") != "1", reason="opt-in signed-in Codex test")
-def test_clean_codex_plugin_install_and_agent_call(isolated_ssh):
+@pytest.mark.skipif(
+    not (os.getenv("FSAE_TEST_CODEX") == "1" or os.getenv("FSAE_TEST_CODEX_DISCOVERY") == "1"),
+    reason="opt-in Codex smoke test",
+)
+def test_clean_codex_plugin(isolated_ssh):
     fixture = isolated_ssh
-    auth_source = Path(os.environ.get("CODEX_HOME", Path.home() / ".codex")) / "auth.json"
+    signed_in = os.getenv("FSAE_TEST_CODEX") == "1"
     with TemporaryDirectory(prefix="fsae-clean-codex-") as folder:
         temp = Path(folder)
         home = temp / "codex-home"
         home.mkdir()
-        # Use the existing Codex sign-in in a clean profile. The file is removed on exit.
-        shutil.copyfile(auth_source, home / "auth.json")
+        if signed_in:
+            # Use the existing Codex sign-in in a clean profile, removed on exit.
+            auth_source = Path(os.environ.get("CODEX_HOME", Path.home() / ".codex")) / "auth.json"
+            shutil.copyfile(auth_source, home / "auth.json")
         env = {**os.environ, "CODEX_HOME": str(home)}
         for name in ("FORMULA_MCP_TOKEN", "WIKIJS_API_TOKEN"):
             env.pop(name, None)
@@ -291,14 +346,19 @@ def test_clean_codex_plugin_install_and_agent_call(isolated_ssh):
         assert "fsae-plugin@mines-formula" in config_file
         assert "[mcp_servers" not in config_file
         with (temp / "codex-stderr").open("w", encoding="utf-8") as stderr:
-            asyncio.run(asyncio.wait_for(codex_turn(scratch, env, stderr, fixture), timeout=120))
+            asyncio.run(
+                asyncio.wait_for(codex_turn(scratch, env, stderr, fixture, signed_in), timeout=120)
+            )
         assert fixture.token not in (temp / "codex-stderr").read_text(encoding="utf-8")
-        audit = fixture.exec("cat", "/tmp/fixture-calls.jsonl")
-        assert any(json.loads(line)["name"] == "wiki_grep" for line in audit.splitlines())
-        print("Clean Codex installation produced a completed wiki_grep event and backend audit.")
+        if signed_in:
+            audit = fixture.audit()
+            assert any(json.loads(line)["name"] == "wiki_grep" for line in audit.splitlines())
+            print(
+                "Clean Codex installation produced a completed wiki_grep event and backend audit."
+            )
 
 
-async def codex_turn(scratch, env, stderr, fixture):
+async def codex_turn(scratch, env, stderr, fixture, signed_in):
     # The app-server interface lets the test answer one-time tool approval
     # prompts while keeping policy and plugin config intact.
     process = await asyncio.create_subprocess_exec(
@@ -333,6 +393,21 @@ async def codex_turn(scratch, env, stderr, fixture):
     try:
         await request(1, "initialize", {"clientInfo": {"name": "fsae-fixture", "version": "1"}})
         await send(method="initialized")
+        if not signed_in:
+            status = await request(
+                2,
+                "mcpServerStatus/list",
+                {
+                    "serverName": "formula",
+                    "detail": "toolsAndAuthOnly",
+                    "cwd": str(scratch),
+                },
+            )
+            formula = next(item for item in status["data"] if item["name"] == "formula")
+            assert "wiki_grep" in formula["tools"], formula
+            assert "fixture_future_tool" in formula["tools"], formula
+            print("Clean Codex installation discovered the Formula tools over SSH.")
+            return
         thread = await request(
             2,
             "thread/start",

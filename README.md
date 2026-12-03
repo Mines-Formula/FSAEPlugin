@@ -42,7 +42,7 @@ Start a new local Gemini CLI session and check `/mcp` for the Formula server. Th
 
 ## Platform support
 
-Codex CLI, Claude Code, and Gemini CLI were tested on Windows with native OpenSSH against an isolated MCP fixture. The Claude and Gemini tests use scripted local model responses and verify real `wiki_grep` calls through the installed packages. The Linux CI job runs the SSH fixture with the independent MCP Python SDK. Other local clients that accept stdio MCP servers can use the configuration below. Hosted clients without access to your local SSH environment are outside scope.
+FSAEPlugin uses Apple's built-in OpenSSH on macOS. Follow the [macOS SSH setup](#macos-ssh-setup), then use the same installation instructions above for your client. The macOS CI job exercises the built-in SSH client with a local agent, tests Codex plugin discovery, and verifies Claude Code and Gemini CLI calls using scripted model responses. The Linux CI job runs the SSH fixture with the independent MCP Python SDK. Codex CLI, Claude Code, and Gemini CLI were also tested on Windows with native OpenSSH against an isolated MCP fixture. Other local clients that accept stdio MCP servers can use the configuration below. Hosted clients without access to your local SSH environment are outside scope.
 
 ## Get noninteractive SSH access
 
@@ -80,6 +80,24 @@ Complete this one-time provisioning before installing the plugin. The bridge use
    ```
 
    A successful SSH check returns to the prompt with exit code `0` and no MCP output. Check `$LASTEXITCODE` in PowerShell or `$?` in Bash or Zsh immediately afterward. The command tests key access and bridge startup without opening an interactive shell or sending a wiki request. If it fails, see [Troubleshooting](#troubleshooting).
+
+### macOS SSH setup
+
+Use `/usr/bin/ssh` and the login session's SSH agent. After the maintainer approves your public key and supplies the trusted host entry, add these lines to your Formula-specific `Match` block in `~/.ssh/config`:
+
+```sshconfig
+    AddKeysToAgent yes
+    UseKeychain yes
+```
+
+Load the key with Apple's `ssh-add` and enter the private key passphrase in Terminal once to save it to your login keychain. Substitute your existing key path if needed.
+
+```sh
+/usr/bin/ssh-add --apple-use-keychain "$HOME/.ssh/id_ed25519_fsae"
+/usr/bin/ssh-add -l
+```
+
+Run the batch-mode check above, then start Codex, Claude Code, or Gemini CLI from that macOS login session. If a client filters the agent socket, set `IdentityAgent` for just the Formula account as described in the Gemini section. The keychain holds your local SSH key passphrase. The Formula MCP bearer stays on the team server. [Apple OpenSSH and Keychain settings](https://developer.apple.com/library/archive/technotes/tn2449/_index.html)
 
 ## Use another local MCP client
 
