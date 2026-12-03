@@ -1,0 +1,11 @@
+{
+  "name": "fsae-plugin",
+  "version": "0.1.0",
+  "description": "Search and browse the Mines Formula wiki through the team's Formula MCP server.",
+  "mcpServers": "./.mcp.json",
+  "requires_local_executor": true,
+  "interface": {
+    "displayName": "Mines Formula Wiki",
+    "shortDescription": "Find Mines Formula wiki articles and checkout notes."
+  }
+}

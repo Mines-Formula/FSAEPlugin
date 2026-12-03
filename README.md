@@ -1,2 +1,70 @@
 # FSAEPlugin
-FSAEPlugin is a plugin for AI agents allowing them to use other FSAE tools such as the FSAE-MCP for the wiki.
+
+Use the Mines Formula wiki from local Codex. Once the team has provisioned your SSH access, install the plugin, open a new session, and ask:
+
+> What does the wiki say about DAQ checkout?
+
+Codex discovers the Formula MCP tools during startup. It can search with `wiki_grep`, browse the hierarchy, search page titles and text, or read a page. Your client's normal tool approval settings apply.
+
+## Install in local Codex
+
+You need OpenSSH (`ssh`) on your local PATH, access to the campus network or VPN when required, and existing noninteractive key access to `fsae-mcp@fsaelinux.mines.edu`. A maintainer needs to authorize your public key and give you the SSH host key or its trusted fingerprint so your OpenSSH client can verify it. You can use your current approved identity or local SSH agent. The bridge must be deployed by a maintainer before connecting to the team wiki.
+
+With a local Codex CLI that supports plugin marketplaces, run these as the installation:
+
+```sh
+codex plugin marketplace add Mines-Formula/FSAEPlugin
+codex plugin add fsae-plugin@mines-formula
+```
+
+Then start a new Codex session. The plugin starts SSH on demand. You do not need to run a tunnel or setup command, obtain Docker access or an MCP bearer, or sign into a separate plugin account. Your normal Codex sign-in still applies.
+
+Windows with native OpenSSH and Codex CLI is tested against an isolated fixture. Linux OpenSSH is covered by the fixture CI job. Local macOS and Linux Codex installs are expected to work with compatible OpenSSH and Codex releases. Codex desktop and other stdio-capable hosts are compatible in principle and still need client-specific validation. Hosted clients without access to your local SSH environment are outside scope.
+
+## Use another local MCP client
+
+Add the `formula` entry from [the plugin MCP configuration](plugins/fsae-plugin/.mcp.json) as a **stdio** server. In clients that accept an `mcpServers` object, the following is the portable subset:
+
+```json
+{
+  "mcpServers": {
+    "formula": {
+      "command": "ssh",
+      "args": [
+        "-T", "-a", "-x", "-S", "none",
+        "-o", "BatchMode=yes",
+        "-o", "StrictHostKeyChecking=yes",
+        "-o", "ClearAllForwardings=yes",
+        "-o", "PermitLocalCommand=no",
+        "-o", "RemoteCommand=none",
+        "-o", "ConnectTimeout=8",
+        "-o", "ServerAliveInterval=10",
+        "-o", "ServerAliveCountMax=2",
+        "fsae-mcp@fsaelinux.mines.edu",
+        "fsae-mcp-stdio"
+      ]
+    }
+  }
+}
+```
+
+Pass each argument separately. Set the client's startup timeout to at least 20 seconds if configurable. If your host filters subprocess environment variables and you use a Unix SSH agent, allow it to inherit `SSH_AUTH_SOCK`. If the client runs with a different PATH, set `command` to its absolute path to OpenSSH. The independent MCP Python SDK has been tested using this command and argument vector against the fixture. Other clients use the same protocol but have their own configuration and approval controls.
+
+## Troubleshooting
+
+| Client log | What to check |
+| --- | --- |
+| `ssh` missing | OpenSSH needs to be available to the local client. If it uses a different PATH, configure its OpenSSH path. |
+| `Permission denied (publickey)` | Ask the maintainer to confirm your key is authorized for the bridge. Check that your existing identity is available noninteractively and that the client can see your SSH agent. |
+| `Host key verification failed` or host identification changed | Verify the current host key with the maintainer and update your trusted SSH host keys through the team's process. |
+| Timeout, connection refused, or DNS failure | Verify campus or VPN connectivity and that the SSH endpoint is reachable. Report a continued failure to the maintainer. |
+| Formula backend unavailable or HTTP 401 | The maintainer should check the loopback MCP service and compare the bridge's server-side bearer configuration with the container configuration. |
+| Broken pipe or disconnected session | Start a new client session. A tool call interrupted by a disconnect may already have executed. The bridge never replays it. |
+
+## Architecture and maintainers
+
+`Local MCP stdio client → OpenSSH → forced bridge command → 127.0.0.1:8765/mcp`
+
+The launcher is OpenSSH itself. Each MCP session uses one SSH process, with no local forwarding port. The forced command uses the backend's stateless JSON mode and injects the bearer on the Linux host. It forwards the backend's tool discovery, results, and JSON-RPC errors, including wiki pagination data. Transport failures end the session. The [maintainer guide](docs/maintainers.md) covers the restricted account, key access, server deployment, and validation.
+
+Protocol and package references. [MCP transports](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports) · [OpenAI plugin packaging](https://developers.openai.com/plugins/build/plugins) · [OpenAI local execution](https://developers.openai.com/plugins/deploy/desktop-only)
