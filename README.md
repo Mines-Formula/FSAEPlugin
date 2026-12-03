@@ -1,10 +1,10 @@
 # FSAEPlugin
 
-Use the Mines Formula wiki from local Codex. Once the team has provisioned your SSH access, install the plugin, open a new session, and ask:
+Use the Mines Formula wiki from Codex, Claude Code, or Gemini CLI. Once the team has provisioned your SSH access, install the plugin for your client, open a new session, and ask:
 
 > What does the wiki say about DAQ checkout?
 
-Codex discovers the Formula MCP tools during startup. It can search with `wiki_grep`, browse the hierarchy, search page titles and text, or read a page. Your client's normal tool approval settings apply.
+Your client discovers the Formula MCP tools during startup. It can search with `wiki_grep`, browse the hierarchy, search page titles and text, or read a page. Your client's normal tool approval settings apply.
 
 ## Install in local Codex
 
@@ -19,7 +19,30 @@ codex plugin add fsae-plugin@mines-formula
 
 Then start a new Codex session. The plugin starts SSH on demand. You do not need to run a tunnel or setup command, obtain Docker access or an MCP bearer, or sign into a separate plugin account. Your normal Codex sign-in still applies.
 
-Windows with native OpenSSH and Codex CLI is tested against an isolated fixture. Linux OpenSSH is covered by the fixture CI job. Local macOS and Linux Codex installs are expected to work with compatible OpenSSH and Codex releases. Codex desktop and other stdio-capable hosts are compatible in principle and still need client-specific validation. Hosted clients without access to your local SSH environment are outside scope.
+## Install in Claude Code
+
+Complete [SSH provisioning](#get-noninteractive-ssh-access) first. Add the Mines Formula marketplace and install the plugin:
+
+```sh
+claude plugin marketplace add Mines-Formula/FSAEPlugin
+claude plugin install fsae-plugin@mines-formula
+```
+
+Start a new local Claude Code session and check `/mcp` for the Formula server. Claude Code uses the same SSH command as Codex. [Claude Code plugin installation](https://code.claude.com/docs/en/discover-plugins)
+
+## Install in Gemini CLI
+
+Complete [SSH provisioning](#get-noninteractive-ssh-access) first. Install the Formula extension and review the installation prompt:
+
+```sh
+gemini extensions install https://github.com/Mines-Formula/FSAEPlugin.git
+```
+
+Start a new local Gemini CLI session and check `/mcp` for the Formula server. The extension uses your usual Gemini CLI sign-in and local SSH access. On macOS or Linux, Gemini CLI can filter out `SSH_AUTH_SOCK`. If you use an agent there, add `IdentityAgent /absolute/path/to/agent.sock` under the Formula-specific SSH config below. Use the socket path from `printf '%s\n' "$SSH_AUTH_SOCK"` in the shell where `ssh-add -l` lists your key, and update it if your agent changes sockets. [Gemini CLI extensions](https://geminicli.com/docs/extensions/reference/) · [OpenSSH `IdentityAgent`](https://man.openbsd.org/ssh_config#IdentityAgent)
+
+## Platform support
+
+Codex CLI, Claude Code, and Gemini CLI were tested on Windows with native OpenSSH against an isolated MCP fixture. The Claude and Gemini tests use scripted local model responses and verify real `wiki_grep` calls through the installed packages. The Linux CI job runs the SSH fixture with the independent MCP Python SDK. Other local clients that accept stdio MCP servers can use the configuration below. Hosted clients without access to your local SSH environment are outside scope.
 
 ## Get noninteractive SSH access
 
