@@ -1,0 +1,9 @@
+{
+  "name": "fsae-plugin",
+  "version": "0.1.0",
+  "displayName": "Mines Formula Wiki",
+  "description": "Search and browse the Mines Formula wiki through the team's Formula MCP server.",
+  "author": {
+    "name": "Mines Formula"
+  }
+}

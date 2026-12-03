@@ -1,0 +1,53 @@
+name: Validate
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - run: python -m pip install -r requirements-test.txt
+      - run: python -m ruff check .
+      - run: python -m ruff format --check .
+      - if: runner.os == 'Linux'
+        run: docker build -t fsae-plugin-ssh-fixture -f tests/Dockerfile .
+      - name: Linux tests with isolated OpenSSH
+        if: runner.os == 'Linux'
+        env:
+          FSAE_TEST_SSH: "1"
+        run: python -m pytest -q -s
+      - name: Windows unit tests
+        if: runner.os == 'Windows'
+        run: python -m pytest -q
+      - name: macOS tests with bundled OpenSSH and local clients
+        if: runner.os == 'macOS'
+        env:
+          FSAE_TEST_SSH: "1"
+          FSAE_TEST_CODEX_DISCOVERY: "1"
+        run: |
+          clients="$RUNNER_TEMP/fsae-test-clients"
+          npm install --prefix "$clients" --no-audit --no-fund \
+            @openai/codex@0.172.0 @anthropic-ai/claude-code@2.1.335 @google/gemini-cli@0.72.0
+          export PATH="$clients/node_modules/.bin:$PATH"
+          export FSAE_TEST_CLAUDE_CLI="$clients/node_modules/.bin/claude"
+          export FSAE_TEST_GEMINI_CLI="$clients/node_modules/.bin/gemini"
+          /usr/bin/ssh -V
+          python -m pytest -q -s

@@ -1,0 +1,35 @@
+{
+  "name": "fsae-plugin",
+  "version": "0.1.0",
+  "description": "Search and browse the Mines Formula wiki through the team's Formula MCP server.",
+  "mcpServers": {
+    "formula": {
+      "command": "ssh",
+      "args": [
+        "-T",
+        "-a",
+        "-x",
+        "-S",
+        "none",
+        "-o",
+        "BatchMode=yes",
+        "-o",
+        "StrictHostKeyChecking=yes",
+        "-o",
+        "ClearAllForwardings=yes",
+        "-o",
+        "PermitLocalCommand=no",
+        "-o",
+        "RemoteCommand=none",
+        "-o",
+        "ConnectTimeout=8",
+        "-o",
+        "ServerAliveInterval=10",
+        "-o",
+        "ServerAliveCountMax=2",
+        "fsae-mcp@fsaelinux.mines.edu",
+        "fsae-mcp-stdio"
+      ]
+    }
+  }
+}
