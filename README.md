@@ -83,7 +83,7 @@ Complete this one-time provisioning before installing the plugin. The bridge use
 
 ### macOS SSH setup
 
-Use `/usr/bin/ssh` and the login session's SSH agent. After the maintainer approves your public key and supplies the trusted host entry, add these lines to your Formula-specific `Match` block in `~/.ssh/config`:
+Use the login session's SSH agent and check that `command -v ssh` resolves to Apple's `/usr/bin/ssh` before launching your client. This matters when a package manager's OpenSSH appears first on your PATH. After the maintainer approves your public key and supplies the trusted host entry, add these lines to your Formula-specific `Match` block in `~/.ssh/config`:
 
 ```sshconfig
     AddKeysToAgent yes
