@@ -1,0 +1,13 @@
+# Include in the team sshd configuration after more general Match rules have
+# been checked for conflicts. Keep the restricted account and its home locked down.
+Match User fsae-mcp
+    AuthenticationMethods publickey
+    AuthorizedKeysCommand none
+    AuthorizedKeysFile /etc/fsae-mcp/authorized_keys
+    TrustedUserCAKeys none
+    ForceCommand /usr/bin/python3 -I /opt/fsae-mcp/bridge.py
+    DisableForwarding yes
+    PermitTTY no
+    PermitTunnel no
+    PermitUserRC no
+Match all

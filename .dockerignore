@@ -1,0 +1,8 @@
+**
+!requirements-test.txt
+!server/
+!server/bridge.py
+!server/sshd_config
+!tests/
+!tests/fixture_backend.py
+!tests/start-fixture.sh

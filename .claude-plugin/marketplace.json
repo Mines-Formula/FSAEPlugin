@@ -1,0 +1,13 @@
+{
+  "name": "mines-formula",
+  "description": "Local tools for Mines Formula teammates.",
+  "owner": {
+    "name": "Mines Formula"
+  },
+  "plugins": [
+    {
+      "name": "fsae-plugin",
+      "source": "./plugins/fsae-plugin"
+    }
+  ]
+}
