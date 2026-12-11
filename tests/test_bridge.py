@@ -75,6 +75,36 @@ def test_streamed_reply_preserves_notifications_and_negotiated_version():
     assert headers[1]["MCP-Protocol-Version"] == "2025-11-25"
 
 
+@pytest.mark.parametrize("reply_id", [7, 8])
+def test_registered_format_is_advertised_and_uses_reply_validation(monkeypatch, reply_id):
+    media_type = "application/x-fixture-rpc"
+
+    def decode_fixture(response):
+        yield response.read().decode("utf-16-le").encode("utf-8")
+
+    monkeypatch.setitem(bridge.RESPONSE_HANDLERS, media_type, decode_fixture)
+    reply = {"jsonrpc": "2.0", "id": reply_id, "result": {"text": "café"}}
+    response = Mock(
+        status=200,
+        read=Mock(return_value=json.dumps(reply, ensure_ascii=False).encode("utf-16-le")),
+        getheader=Mock(side_effect={"Content-Type": "Application/X-Fixture-RPC; v=1"}.get),
+    )
+    http = Mock(getresponse=Mock(return_value=response))
+    output = io.BytesIO()
+
+    success = bridge.relay(http, "fixture-bearer", io.BytesIO(as_line(message())), output)
+
+    assert media_type in http.request.call_args.kwargs["headers"]["Accept"].split(", ")
+    result = json.loads(output.getvalue())
+    assert result["id"] == 7
+    if reply_id == 7:
+        assert success
+        assert result == reply
+    else:
+        assert not success
+        assert "unexpected JSON-RPC response" in result["error"]["message"]
+
+
 @pytest.mark.parametrize(
     ("event", "detail"),
     [

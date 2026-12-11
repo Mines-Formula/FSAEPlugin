@@ -12,6 +12,8 @@ The configuration targets Linux with OpenSSH and Python 3.10 or newer. Obtain ex
 
 The bridge accepts the exact SSH command `fsae-mcp-stdio`. It sends only POST requests to the fixed loopback MCP path, using Python's direct HTTP connection and no environment proxy or redirects. The backend can return JSON or stream its reply and request-scoped notifications as SSE. Use a stateless backend that completes each reply on its original POST and needs no calls back to the client. A session closes on stdin EOF or a transport failure. A request with an ambiguous outcome is never replayed.
 
+To support another backend response format, register its lowercase media type in `RESPONSE_HANDLERS` in [the bridge](../server/bridge.py). Its handler takes an `HTTPResponse` and yields complete UTF-8 JSON-RPC messages as bytes in wire order. Raise `BridgeError` with a client-safe message for malformed format data. The registry drives both the advertised `Accept` header and response dispatch. The bridge handles validation, notification forwarding, and response cleanup for every handler.
+
 ## Run the isolated checks
 
 Use a Python 3.13 environment (for example a virtual environment), Docker with Linux containers, and OpenSSH. The fixture builds its own SSH server and MCP SDK server. It binds an ephemeral port on local loopback and generates disposable keys and a bearer. It does not connect to campus infrastructure.

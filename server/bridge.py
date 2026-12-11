@@ -4,8 +4,9 @@ import json
 import os
 import re
 import sys
+from collections.abc import Callable, Iterator
 from contextlib import closing
-from http.client import HTTPConnection, HTTPException
+from http.client import HTTPConnection, HTTPException, HTTPResponse
 from itertools import chain
 from pathlib import Path
 
@@ -46,7 +47,11 @@ def event_lines(response):
             pending = bytearray(lines[-1])
 
 
-def stream_reply(response, output):
+def json_payloads(response: HTTPResponse) -> Iterator[bytes]:
+    yield response.read()
+
+
+def sse_payloads(response: HTTPResponse) -> Iterator[bytes]:
     lines = event_lines(response)
     first_line = next(lines, b"").removeprefix(b"\xef\xbb\xbf")
     data = []
@@ -62,19 +67,38 @@ def stream_reply(response, output):
 
         payload = b"\n".join(data)
         if payload and event_type in (b"", b"message"):
-            message = decode_message(payload)
-            if not (
-                isinstance(message, dict)
-                and message.get("jsonrpc") == "2.0"
-                and isinstance(message.get("method"), str)
-                and not message.keys() & {"id", "result", "error"}
-            ):
-                return payload, message
-            send(output, payload)
+            yield payload
         data.clear()
         event_type = b""
 
-    raise BridgeError("Formula MCP event stream ended without a JSON-RPC response.")
+
+# Each handler yields complete UTF-8 JSON-RPC payloads in wire order.
+RESPONSE_HANDLERS: dict[str, Callable[[HTTPResponse], Iterator[bytes]]] = {
+    "application/json": json_payloads,
+    "text/event-stream": sse_payloads,
+}
+
+
+def read_reply(payloads, request, output):
+    for payload in payloads:
+        message = decode_message(payload)
+        if not isinstance(message, dict) or message.get("jsonrpc") != "2.0":
+            break
+        method = message.get("method")
+        if isinstance(method, str) and not message.keys() & {"id", "result", "error"}:
+            send(output, payload)
+            continue
+        if (
+            "method" not in message
+            and "id" in message
+            and message["id"] == request["id"]
+            and ("result" in message) != ("error" in message)
+        ):
+            return payload, message
+        break
+    else:
+        raise BridgeError("Formula MCP response body ended without a JSON-RPC response.")
+    raise BridgeError("Formula MCP backend returned an unexpected JSON-RPC response.")
 
 
 def post(http, body, headers, request, output):
@@ -88,24 +112,13 @@ def post(http, body, headers, request, output):
         if response.getheader("Mcp-Session-Id"):
             raise BridgeError("Formula MCP bridge requires a stateless backend.")
         content_type = response.getheader("Content-Type", "").partition(";")[0].strip().lower()
-        if content_type == "application/json":
-            payload = response.read()
-            message = decode_message(payload)
-        elif content_type == "text/event-stream" and "id" in request:
-            payload, message = stream_reply(response, output)
-        else:
+        handler = RESPONSE_HANDLERS.get(content_type)
+        if handler is None:
             raise BridgeError("Formula MCP backend returned an unexpected response format.")
+        if "id" not in request:
+            raise BridgeError("Formula MCP backend returned an unexpected JSON-RPC response.")
+        payload, message = read_reply(handler(response), request, output)
 
-    if (
-        "id" not in request
-        or not isinstance(message, dict)
-        or message.get("jsonrpc") != "2.0"
-        or "method" in message
-        or "id" not in message
-        or message["id"] != request["id"]
-        or ("result" in message) == ("error" in message)
-    ):
-        raise BridgeError("Formula MCP backend returned an unexpected JSON-RPC response.")
     if request.get("method") == "initialize":
         result = message.get("result")
         version = result.get("protocolVersion") if isinstance(result, dict) else None
@@ -117,7 +130,7 @@ def post(http, body, headers, request, output):
 def relay(http, token, source, output):
     headers = {
         "Authorization": f"Bearer {token}",
-        "Accept": "application/json, text/event-stream",
+        "Accept": ", ".join(RESPONSE_HANDLERS),
         "Content-Type": "application/json",
         "Connection": "close",
     }
