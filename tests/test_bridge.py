@@ -1,6 +1,6 @@
 import io
 import json
-from http.client import RemoteDisconnected
+from http.client import HTTPResponse, RemoteDisconnected
 from unittest.mock import Mock
 
 import pytest
@@ -46,6 +46,57 @@ def test_backend_disconnect_is_terminal_and_never_replayed(capsys):
     assert "fixture-bearer" not in output.getvalue().decode() + capsys.readouterr().err
 
 
+def test_streamed_reply_preserves_notifications_and_negotiated_version():
+    progress = {"jsonrpc": "2.0", "method": "notifications/progress", "params": {"progress": 1}}
+    initialized = {"jsonrpc": "2.0", "id": 0, "result": {"protocolVersion": "2025-11-25"}}
+    tool_error = {"jsonrpc": "2.0", "id": 7, "error": {"code": -32602, "message": "Invalid params"}}
+    http = Mock()
+    headers = []
+    http.request.side_effect = lambda *args, **kwargs: headers.append(kwargs["headers"].copy())
+    http.getresponse.side_effect = [
+        event_stream(
+            b"\xef\xbb\xbf: keepalive\r",
+            b"\nid: cursor\r\ndata:\r\n\r\n",
+            b"data: " + as_line(progress) + b"\n",
+            b"event: message\rdata: {\rdata: " + as_line(initialized)[1:-1] + b"\r\r",
+            complete=False,
+        ),
+        event_stream(b"data: " + as_line(tool_error) + b"\n"),
+    ]
+    output = io.BytesIO()
+    source = io.BytesIO(as_line(message(0, "initialize")) + as_line(message()))
+
+    assert bridge.relay(http, "fixture-bearer", source, output)
+    assert [json.loads(line) for line in output.getvalue().splitlines()] == [
+        progress,
+        initialized,
+        tool_error,
+    ]
+    assert headers[1]["MCP-Protocol-Version"] == "2025-11-25"
+
+
+@pytest.mark.parametrize(
+    ("event", "detail"),
+    [
+        (b": keepalive\n\n", "ended without a JSON-RPC response"),
+        (b'data: {"jsonrpc":"2.0","id":7,"result":{}}\n', "ended without a JSON-RPC response"),
+        (b"data: fixture-bearer\n\n", "invalid JSON"),
+        (b'data: {"jsonrpc":"2.0","id":8,"result":{}}\n\n', "unexpected JSON-RPC response"),
+    ],
+)
+def test_invalid_event_stream_ends_session_without_replay(event, detail, capsys):
+    http = Mock()
+    http.getresponse.return_value = event_stream(event)
+    output = io.BytesIO()
+
+    assert not bridge.relay(http, "fixture-bearer", io.BytesIO(as_line(message()) * 2), output)
+    failure = json.loads(output.getvalue())
+    assert failure["id"] == 7
+    assert detail in failure["error"]["message"]
+    assert "fixture-bearer" not in output.getvalue().decode() + capsys.readouterr().err
+    http.request.assert_called_once()
+
+
 def test_http_failure_does_not_echo_backend_body(capsys):
     http = Mock()
     http.getresponse.return_value = Mock(status=401, read=Mock(return_value=b"fixture-bearer"))
@@ -88,3 +139,17 @@ def json_response(message):
         read=Mock(return_value=as_line(message)),
         getheader=Mock(side_effect=headers.get),
     )
+
+
+def event_stream(*chunks, complete=True):
+    wire = (
+        b"HTTP/1.1 200 OK\r\n"
+        b"Content-Type: Text/Event-Stream; charset=utf-8\r\n"
+        b"Transfer-Encoding: chunked\r\n\r\n"
+    )
+    wire += b"".join(f"{len(chunk):x}\r\n".encode() + chunk + b"\r\n" for chunk in chunks)
+    if complete:
+        wire += b"0\r\n\r\n"
+    response = HTTPResponse(Mock(makefile=Mock(return_value=io.BytesIO(wire))))
+    response.begin()
+    return response

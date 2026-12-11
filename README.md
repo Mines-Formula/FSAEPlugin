@@ -143,6 +143,6 @@ Pass each argument separately. Set the client's startup timeout to at least 20 s
 
 `Local MCP stdio client → OpenSSH → forced bridge command → 127.0.0.1:8765/mcp`
 
-The launcher is OpenSSH itself. Each MCP session uses one SSH process, with no local forwarding port. The forced command uses the backend's stateless JSON mode and injects the bearer on the Linux host. It forwards the backend's tool discovery, results, and JSON-RPC errors, including wiki pagination data. Transport failures end the session. The [maintainer guide](docs/maintainers.md) covers the restricted account, key access, server deployment, and validation.
+The launcher is OpenSSH itself. Each MCP session uses one SSH process, with no local forwarding port. The forced command connects to the stateless Streamable HTTP backend and injects the bearer on the Linux host. It forwards tool discovery, results, and JSON-RPC errors from JSON or Server-Sent Events (SSE) responses. It also relays notifications sent on a request's event stream. Transport failures end the session. The [maintainer guide](docs/maintainers.md) covers the restricted account, key access, server deployment, and validation.
 
 Protocol and package references. [MCP transports](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports) · [OpenAI plugin packaging](https://developers.openai.com/plugins/build/plugins) · [OpenAI local execution](https://developers.openai.com/plugins/deploy/desktop-only)

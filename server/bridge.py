@@ -1,16 +1,19 @@
-"""Forced SSH command for the Formula stateless JSON Streamable HTTP endpoint."""
+"""Forced SSH command for the Formula stateless Streamable HTTP endpoint."""
 
 import json
 import os
 import re
 import sys
+from contextlib import closing
 from http.client import HTTPConnection, HTTPException
+from itertools import chain
 from pathlib import Path
 
 COMMAND = "fsae-mcp-stdio"
 TOKEN_FILE = Path("/etc/fsae-mcp/FORMULA_MCP_TOKEN")
 MAX_REQUEST_BYTES = 64 * 1024  # The Formula HTTP server enforces the same limit.
 VERSION_PATTERN = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
+SSE_LINE_ENDING = re.compile(rb"\r\n?|\n")
 
 
 class BridgeError(Exception):
@@ -22,28 +25,82 @@ def send(output, line):
     output.flush()
 
 
-def post(http, body, headers, request):
-    http.request("POST", "/mcp", body=body, headers=headers)
-    response = http.getresponse()
-    if response.status == 202 and "id" not in request:
-        response.read()
-        return None
-    if response.status != 200:
-        raise BridgeError(f"Formula MCP backend returned HTTP {response.status}.")
-    if response.getheader("Mcp-Session-Id"):
-        raise BridgeError("Formula MCP bridge requires stateless JSON responses.")
-    content_type = response.getheader("Content-Type", "")
-    if content_type.partition(";")[0].strip().lower() != "application/json":
-        raise BridgeError("Formula MCP bridge requires stateless JSON responses.")
-    payload = response.read()
+def decode_message(payload):
     try:
-        message = json.loads(payload.decode("utf-8"))
+        return json.loads(payload.decode("utf-8"))
     except (ValueError, RecursionError):
         raise BridgeError("Formula MCP backend returned invalid JSON.") from None
+
+
+def event_lines(response):
+    pending = bytearray()
+    after_cr = False
+    while chunk := response.read1(8192):
+        # A CRLF delimiter can straddle two HTTP chunks.
+        lines = SSE_LINE_ENDING.split(chunk.removeprefix(b"\n") if after_cr else chunk)
+        after_cr = chunk.endswith(b"\r")
+        pending.extend(lines[0])
+        if len(lines) > 1:
+            yield bytes(pending)
+            yield from lines[1:-1]
+            pending = bytearray(lines[-1])
+
+
+def stream_reply(response, output):
+    lines = event_lines(response)
+    first_line = next(lines, b"").removeprefix(b"\xef\xbb\xbf")
+    data = []
+    event_type = b""
+    for line in chain((first_line,), lines):
+        if line:
+            field, _, value = line.partition(b":")
+            if field == b"data":
+                data.append(value.removeprefix(b" "))
+            elif field == b"event":
+                event_type = value.removeprefix(b" ")
+            continue
+
+        payload = b"\n".join(data)
+        if payload and event_type in (b"", b"message"):
+            message = decode_message(payload)
+            if not (
+                isinstance(message, dict)
+                and message.get("jsonrpc") == "2.0"
+                and isinstance(message.get("method"), str)
+                and not message.keys() & {"id", "result", "error"}
+            ):
+                return payload, message
+            send(output, payload)
+        data.clear()
+        event_type = b""
+
+    raise BridgeError("Formula MCP event stream ended without a JSON-RPC response.")
+
+
+def post(http, body, headers, request, output):
+    http.request("POST", "/mcp", body=body, headers=headers)
+    with closing(http.getresponse()) as response:
+        if response.status == 202 and "id" not in request:
+            response.read()
+            return None
+        if response.status != 200:
+            raise BridgeError(f"Formula MCP backend returned HTTP {response.status}.")
+        if response.getheader("Mcp-Session-Id"):
+            raise BridgeError("Formula MCP bridge requires a stateless backend.")
+        content_type = response.getheader("Content-Type", "").partition(";")[0].strip().lower()
+        if content_type == "application/json":
+            payload = response.read()
+            message = decode_message(payload)
+        elif content_type == "text/event-stream" and "id" in request:
+            payload, message = stream_reply(response, output)
+        else:
+            raise BridgeError("Formula MCP backend returned an unexpected response format.")
+
     if (
         "id" not in request
         or not isinstance(message, dict)
         or message.get("jsonrpc") != "2.0"
+        or "method" in message
         or "id" not in message
         or message["id"] != request["id"]
         or ("result" in message) == ("error" in message)
@@ -77,7 +134,7 @@ def relay(http, token, source, output):
             print("Formula MCP bridge: invalid JSON-RPC input.", file=sys.stderr)
             return False
         try:
-            payload = post(http, body, headers, request)
+            payload = post(http, body, headers, request, output)
         except (OSError, HTTPException, BridgeError) as error:
             detail = (
                 str(error) if isinstance(error, BridgeError) else "Formula MCP backend unavailable."
