@@ -10,15 +10,14 @@ from threading import Thread
 
 import pytest
 from test_integration import PLUGIN, ROOT
-from test_integration import isolated_ssh as isolated_ssh
+from test_integration import http_fixture as http_fixture
 
 QUESTION = "What does the wiki say about DAQ checkout?"
 ARGUMENTS = {"phrase": "DAQ checkout"}
 ANSWER = "The fixture says to verify sensor channels."
-pytestmark = pytest.mark.skipif(os.getenv("FSAE_TEST_SSH") != "1", reason="requires SSH fixture")
 
 
-def cli(args, cwd, env, bearer, stdin=""):
+def cli(args, cwd, env, stdin=""):
     result = subprocess.run(
         args,
         cwd=cwd,
@@ -29,7 +28,6 @@ def cli(args, cwd, env, bearer, stdin=""):
         timeout=90,
         check=False,
     )
-    assert bearer not in result.stdout + result.stderr
     assert result.returncode == 0, result.stdout + result.stderr
     return result.stdout, result.stderr
 
@@ -38,9 +36,10 @@ def write_json(path, value):
     path.write_text(json.dumps(value), encoding="utf-8")
 
 
-def configure_fixture(path, ssh):
+def configure_fixture(path, url):
     manifest = json.loads(path.read_text(encoding="utf-8"))
-    manifest["mcpServers"]["formula"]["args"] = ssh.argv()[1:]
+    server = manifest["mcpServers"]["formula"]
+    server["httpUrl" if "httpUrl" in server else "url"] = url
     write_json(path, manifest)
 
 
@@ -180,9 +179,8 @@ def model_provider():
         for agent in ("claude", "gemini")
     ],
 )
-def test_install_and_call_from_native_package(agent, isolated_ssh, tmp_path):
+def test_install_and_call_from_native_package(agent, http_fixture, tmp_path):
     executable = os.environ[f"FSAE_TEST_{agent.upper()}_CLI"]
-    ssh = isolated_ssh
     package = tmp_path / "marketplace"
     package.mkdir()
     scratch = tmp_path / "empty-project"
@@ -193,11 +191,11 @@ def test_install_and_call_from_native_package(agent, isolated_ssh, tmp_path):
         key: value
         for key, value in os.environ.items()
         if not key.startswith(("ANTHROPIC_", "GOOGLE_", "GEMINI_", "CLAUDE_"))
-        and key not in ("FORMULA_MCP_TOKEN", "WIKIJS_API_TOKEN")
+        and key not in ("FORMULA_MCP_TOKEN", "WIKIJS_API_TOKEN", "SSH_AUTH_SOCK")
     }
 
     def run(*args, stdin=""):
-        return cli([executable, *args], scratch, env, ssh.token, stdin=stdin)
+        return cli([executable, *args], scratch, env, stdin=stdin)
 
     with model_provider() as model:
         if agent == "claude":
@@ -211,7 +209,7 @@ def test_install_and_call_from_native_package(agent, isolated_ssh, tmp_path):
             )
             shutil.copytree(ROOT / ".claude-plugin", package / ".claude-plugin")
             shutil.copytree(ROOT / "plugins", package / "plugins")
-            configure_fixture(package / PLUGIN, ssh)
+            configure_fixture(package / PLUGIN, http_fixture.url)
             run("plugin", "marketplace", "add", str(package))
             run("plugin", "install", "fsae-plugin@mines-formula")
             output, stderr = run(
@@ -240,7 +238,7 @@ def test_install_and_call_from_native_package(agent, isolated_ssh, tmp_path):
                 },
             )
             shutil.copyfile(ROOT / "gemini-extension.json", package / "gemini-extension.json")
-            configure_fixture(package / "gemini-extension.json", ssh)
+            configure_fixture(package / "gemini-extension.json", http_fixture.url)
             run("extensions", "install", str(package), "--consent", stdin="y\n")
             inventory, inventory_stderr = run("mcp", "list")
             assert "formula" in inventory + inventory_stderr
@@ -262,7 +260,7 @@ def test_install_and_call_from_native_package(agent, isolated_ssh, tmp_path):
                 str(policy),
             )
     assert ANSWER in output, output + stderr
-    calls = ssh.audit()
+    calls = http_fixture.audit()
     assert any(
         json.loads(line) == {"name": "wiki_grep", **ARGUMENTS} for line in calls.splitlines()
     )

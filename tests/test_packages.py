@@ -26,7 +26,9 @@ def test_claude_and_codex_marketplaces_package_the_same_server():
     assert "mcpServers" not in manifests[0]  # Claude loads .mcp.json automatically.
 
 
-def test_gemini_starts_the_same_stdio_server_with_default_client_approvals():
-    codex = read_json("plugins/fsae-plugin/.mcp.json")["mcpServers"]["formula"]
-    gemini = read_json("gemini-extension.json")["mcpServers"]["formula"]
-    assert gemini == {key: codex[key] for key in ("command", "args")}
+def test_native_http_transports_without_client_credentials():
+    url = "http://fsaelinux.mines.edu/mcp"
+    assert read_json("plugins/fsae-plugin/.mcp.json")["mcpServers"] == {
+        "formula": {"type": "http", "url": url}
+    }
+    assert read_json("gemini-extension.json")["mcpServers"] == {"formula": {"httpUrl": url}}
