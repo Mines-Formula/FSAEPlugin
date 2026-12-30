@@ -1,30 +1,32 @@
 # FSAEPlugin
 
-Use the Mines Formula wiki in local Codex CLI, Claude Code, or Gemini CLI. Connect to **Mines GlobalProtect** and stay connected while using the tools. Install the plugin for your agent below. Your usual agent sign-in and tool approvals apply. No Formula credentials or connection setup are needed.
+**Connect to Mines GlobalProtect**, then run the commands for your agent to install the Formula wiki tools.
 
-**Rollout:** The team must enable and verify [the restricted HTTP route](docs/maintainers.md) before this version can connect.
-
-## Codex CLI
+## Install in Codex CLI
 
 ```sh
 codex plugin marketplace add Mines-Formula/FSAEPlugin
 codex plugin add fsae-plugin@mines-formula
 ```
 
-## Claude Code
+## Install in Claude Code
 
 ```sh
 claude plugin marketplace add Mines-Formula/FSAEPlugin
 claude plugin install fsae-plugin@mines-formula
 ```
 
-## Gemini CLI
+## Install in Gemini CLI
 
 ```sh
 gemini extensions install https://github.com/Mines-Formula/FSAEPlugin.git
 ```
 
+**Rollout prerequisite** — The team must enable and verify [the restricted HTTP route](docs/maintainers.md) before this version can connect.
+
 ## Verify and use
+
+Stay connected to GlobalProtect. Your usual agent sign-in and tool approvals apply. No additional Formula credentials or configuration are needed.
 
 Start a new session or restart the agent if needed. Open `/mcp` and look for `formula` (possibly prefixed by the plugin name) with `wiki_search_pages`, `wiki_grep`, `wiki_browse_hierarchy`, and `wiki_read_page`. Try asking:
 
