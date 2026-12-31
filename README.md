@@ -32,4 +32,4 @@ Start a new session or restart the agent if needed. Open `/mcp` and look for `fo
 
 > What does the wiki say about DAQ checkout?
 
-If the server is unavailable, reconnect GlobalProtect and start a fresh session. If that fails, send the agent name and error status to a maintainer. The plugin connects to `http://fsaelinux.mines.edu/mcp`. HTTP does not provide end-to-end encryption.
+If the server is unavailable, reconnect GlobalProtect and start a fresh session. If that fails, send the agent name and error status to a maintainer. The plugin connects to `http://fsaelinux.mines.edu:8766/mcp`. HTTP does not provide end-to-end encryption.

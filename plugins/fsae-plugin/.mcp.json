@@ -2,7 +2,7 @@
   "mcpServers": {
     "formula": {
       "type": "http",
-      "url": "http://fsaelinux.mines.edu/mcp"
+      "url": "http://fsaelinux.mines.edu:8766/mcp"
     }
   }
 }
