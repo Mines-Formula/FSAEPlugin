@@ -27,7 +27,7 @@ def test_claude_and_codex_marketplaces_package_the_same_server():
 
 
 def test_native_http_transports_without_client_credentials():
-    url = "http://fsaelinux.mines.edu/mcp"
+    url = "http://fsaelinux.mines.edu:8766/mcp"
     assert read_json("plugins/fsae-plugin/.mcp.json")["mcpServers"] == {
         "formula": {"type": "http", "url": url}
     }

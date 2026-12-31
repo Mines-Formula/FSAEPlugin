@@ -4,7 +4,7 @@
   "description": "Search and browse the Mines Formula wiki through the team's Formula MCP server.",
   "mcpServers": {
     "formula": {
-      "httpUrl": "http://fsaelinux.mines.edu/mcp"
+      "httpUrl": "http://fsaelinux.mines.edu:8766/mcp"
     }
   }
 }
