@@ -3,21 +3,13 @@
 import json
 import os
 from pathlib import Path
-from secrets import compare_digest
 from typing import Annotated
 
 import uvicorn
 from mcp.server import MCPServer
 from mcp.server.transport_security import TransportSecuritySettings
 from pydantic import BaseModel, Field
-from starlette.requests import Request
-from starlette.responses import JSONResponse
 
-TOKEN = (
-    Path(os.getenv("FSAE_FIXTURE_TOKEN_FILE", "/etc/fsae-mcp/FORMULA_MCP_TOKEN"))
-    .read_text()
-    .strip()
-)
 AUDIT = Path(os.getenv("FSAE_FIXTURE_AUDIT", "/tmp/fixture-calls.jsonl"))
 ARTICLES = [
     "DAQ checkout begins by verifying sensor channels.",
@@ -66,31 +58,18 @@ def fixture_future_tool() -> str:
     return "Discovered dynamically."
 
 
-class Auth:
-    def __init__(self, app):
-        self.app = app
-
-    async def __call__(self, scope, receive, send):
-        if scope["type"] == "http" and scope["path"] == "/mcp":
-            supplied = dict(scope["headers"]).get(b"authorization", b"")
-            if not compare_digest(supplied, f"Bearer {TOKEN}".encode()):
-                await JSONResponse({"error": "Unauthorized"}, 401)(scope, receive, send)
-                return
-        await self.app(scope, receive, send)
-
-
-async def health(_: Request):
-    return JSONResponse({"ok": True})
-
-
 app = server.streamable_http_app(
     json_response=True,
     stateless_http=True,
     transport_security=TransportSecuritySettings(allowed_hosts=["127.0.0.1:*"]),
 )
-app.add_middleware(Auth)
-app.add_route("/healthz", health, methods=["GET"])
 
 if __name__ == "__main__":
     port = int(os.getenv("FSAE_FIXTURE_PORT", "8765"))
-    uvicorn.run(app, host="127.0.0.1", port=port, access_log=False, timeout_keep_alive=1)
+    uvicorn.run(
+        app,
+        host="127.0.0.1",
+        port=port,
+        access_log=False,
+        timeout_keep_alive=1,
+    )
